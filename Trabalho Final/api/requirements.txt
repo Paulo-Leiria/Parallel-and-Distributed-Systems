@@ -1,0 +1,5 @@
+flask
+psycopg2-binary
+redis>=4.2.0
+pika
+gunicorn

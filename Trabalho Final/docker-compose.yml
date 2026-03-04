@@ -1,0 +1,262 @@
+version: '3.8'
+
+services:
+
+  api1:
+    build: ./api
+    container_name: api1
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - DB_NAME=kvstore
+      - REDIS_HOST=redis
+    depends_on:
+      - init-db
+      - redis
+    restart: on-failure
+    networks:
+      - kvnet
+
+  api2:
+    build: ./api
+    container_name: api2
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - DB_NAME=kvstore
+      - REDIS_HOST=redis
+    depends_on:
+      - init-db
+      - redis
+    restart: on-failure
+    networks:
+      - kvnet
+
+  api3:
+    build: ./api
+    container_name: api3
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - DB_NAME=kvstore
+      - REDIS_HOST=redis
+    depends_on:
+      - init-db
+      - redis
+    restart: on-failure
+    networks:
+      - kvnet
+
+  api4:
+    build: ./api
+    container_name: api4
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - DB_NAME=kvstore
+      - REDIS_HOST=redis
+    depends_on:
+      - init-db
+      - redis
+    restart: on-failure
+    networks:
+      - kvnet
+
+  haproxy:
+    image: haproxy:2.7
+    container_name: haproxy
+    restart: unless-stopped
+    ports:
+      - "5433:5432"
+    volumes:
+      - ./haproxy/haproxy.cfg:/usr/local/etc/haproxy/haproxy.cfg
+    depends_on:
+      - postgres1
+      - postgres2
+    networks:
+      - kvnet
+
+  redis:
+    image: redis:7
+    container_name: redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - kvnet
+
+  postgres1:
+    image: bitnami/postgresql:15
+    container_name: postgres1
+    restart: unless-stopped
+    environment:
+      - POSTGRESQL_REPLICATION_MODE=master
+      - POSTGRESQL_USERNAME=root
+      - POSTGRESQL_PASSWORD=root
+      - POSTGRESQL_DATABASE=kvstore
+      - POSTGRESQL_REPLICATION_USER=repl_user
+      - POSTGRESQL_REPLICATION_PASSWORD=repl_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/bitnami/postgres
+    networks:
+      - kvnet
+
+  postgres2:
+    image: bitnami/postgresql:15
+    container_name: postgres2
+    restart: unless-stopped
+    environment:
+      - POSTGRESQL_REPLICATION_MODE=slave
+      - POSTGRESQL_MASTER_HOST=postgres1
+      - POSTGRESQL_PASSWORD=root
+      - POSTGRESQL_REPLICATION_USER=repl_user
+      - POSTGRESQL_REPLICATION_PASSWORD=repl_pass
+    depends_on:
+      - postgres1
+  
+    networks:
+      - kvnet
+
+  init-db:
+    image: bitnami/postgresql:15
+    depends_on:
+      - postgres1
+    entrypoint: ["/bin/bash", "-c"]
+    command: >
+      echo "⏳ Aguardando PostgreSQL..."; \
+      until pg_isready -h postgres1 -p 5432 -U root; do
+        echo "❌ PostgreSQL ainda não disponível, tentando novamente...";
+        sleep 3;
+      done; \
+      echo "✅ PostgreSQL está pronto!"; \
+      PGPASSWORD=root psql -h postgres1 -U root -d kvstore -c "
+        CREATE TABLE IF NOT EXISTS store (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+      "
+    networks:
+      - kvnet
+  
+  rabbitmq1:
+    image: rabbitmq:3.11-management
+    container_name: rabbitmq1
+    restart: unless-stopped
+    hostname: rabbitmq1
+    environment:
+      - RABBITMQ_ERLANG_COOKIE=cluster_cookie
+      - RABBITMQ_DEFAULT_USER=admin
+      - RABBITMQ_DEFAULT_PASS=admin
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+    networks:
+      - kvnet
+
+  rabbitmq2:
+    image: rabbitmq:3.11-management
+    container_name: rabbitmq2
+    hostname: rabbitmq2
+    environment:
+      - RABBITMQ_ERLANG_COOKIE=cluster_cookie
+    networks:
+      - kvnet
+    depends_on:
+      - rabbitmq1
+
+  rabbitmq3:
+    image: rabbitmq:3.11-management
+    container_name: rabbitmq3
+    hostname: rabbitmq3
+    environment:
+      - RABBITMQ_ERLANG_COOKIE=cluster_cookie
+    networks:
+      - kvnet
+    depends_on:
+      - rabbitmq1
+
+  consumer:
+    build: ./consumer
+    container_name: consumer
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_NAME=kvstore
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - REDIS_HOST=redis
+      - RMQ_HOST=rabbitmq1
+      - RMQ_USER=admin
+      - RMQ_PASS=admin
+    depends_on:
+      - postgres1
+      - rabbitmq1
+    networks:
+      - kvnet
+  
+  consumer2:
+    build: ./consumer
+    container_name: consumer2
+    environment:
+      - DB_HOST=postgres1
+      - DB_PORT=5432
+      - DB_NAME=kvstore
+      - DB_USER=root
+      - DB_PASSWORD=root
+      - REDIS_HOST=redis
+      - RMQ_HOST=rabbitmq1
+      - RMQ_USER=admin
+      - RMQ_PASS=admin
+    depends_on:
+      - rabbitmq1
+      - postgres1
+    networks:
+      - kvnet
+    restart: on-failure
+
+  nginx:
+    build: ./nginx
+    container_name: nginx
+    ports:
+      - "8090:80"
+    depends_on:
+      - api1
+      - api2
+      - api3
+    networks:
+      - kvnet
+
+  nginx2:
+    build: ./nginx2
+    container_name: nginx2
+    ports:
+      - "8091:80"
+    depends_on:
+      - api1
+      - api2
+      - api3
+    networks:
+      - kvnet
+
+volumes:
+  pgdata:
+
+networks:
+  kvnet:
